@@ -506,6 +506,7 @@
     "launch": "vite build --minify=false",
     "watch": "vite build --watch",
     "lint": "eslint src --ext ts",
+    "test": "tsc --module commonjs --target es2022 --strict --skipLibCheck --outDir out/test src/git-manager.ts && node --test src/git-manager.test.cjs",
     "pack": "npm exec vsce package",
     "publish": "npm exec vsce publish",
     "release": "release-it"

@@ -8,6 +8,8 @@ import { parseGitCommits } from './ext/git';
 const asyncExecFile = promisify(execFile);
 
 const COMMIT_FORMAT = '%H%n%aN%n%aE%n%at%n%ct%n%P%n%B';
+// Git's empty tree in a SHA-1 repository.
+const EMPTY_TREE_HASH = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 
 export interface Commit extends GitCommit {
   index?: number;
@@ -97,8 +99,20 @@ export class GitManager {
   }
 
   async fetchCommitChanges(commit: Commit): Promise<Change[]> {
+    let parentHash = commit.parentHash;
+    if (parentHash === commit.hash) {
+      // The log omits parents at a shallow history boundary as well as for a
+      // root commit. Only use the empty tree for a genuine root commit.
+      const { stdout } = await this.executeGitCommand([
+        "cat-file", "-p", commit.hash,
+      ]);
+      const headers = stdout.split("\n\n", 1)[0];
+      if (!/^parent /m.test(headers)) {
+        parentHash = EMPTY_TREE_HASH;
+      }
+    }
     const gitChanges = await this.repository.diffBetween(
-      commit.parentHash,
+      parentHash,
       commit.hash
     );
 
@@ -112,11 +126,11 @@ export class GitManager {
       );
       change.originalUri = this.gitApi.toGitUri(
         vscode.Uri.file(change.originalUri.fsPath),
-        commit.parentHash
+        parentHash
       );
       change.renameUri = this.gitApi.toGitUri(
         vscode.Uri.file(change.renameUri.fsPath),
-        commit.parentHash
+        parentHash
       );
 
       return change;
