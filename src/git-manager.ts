@@ -14,6 +14,7 @@ export interface Commit extends GitCommit {
   shortHash: string;
   parentHash: string;
   parentShortHash: string;
+  untrackedHash?: string;
   repository: GitRepository;
 }
 
@@ -48,7 +49,13 @@ export class GitManager {
   constructor(readonly gitApi: API, readonly repository: GitRepository) {}
 
   async fetchStashes(): Promise<Commit[]> {
-    return this.getCommits("stash", ["list"]);
+    const stashes = await this.getCommits("stash", ["list"]);
+    // convertToCommits moved HEAD to parentHash. What remains is the
+    // index and, for stash -u/-a, a snapshot of the untracked files.
+    for (const stash of stashes) {
+      stash.untrackedHash = stash.parents[1];
+    }
+    return stashes;
   }
 
   async fetchCommits(maxEntries: number): Promise<Commit[]> {
@@ -122,7 +129,41 @@ export class GitManager {
       return change;
     });
 
-    return this.sortChanges(changes);
+    if (!commit.untrackedHash) {
+      return this.sortChanges(changes);
+    }
+
+    const { stdout } = await this.executeGitCommand([
+      "ls-tree",
+      "-r",
+      "-z",
+      "--name-only",
+      commit.untrackedHash,
+    ]);
+    const byPath = new Map(changes.map((change) => [change.uri.path, change]));
+    for (const name of stdout.split("\0")) {
+      if (!name) {
+        continue;
+      }
+      const file = vscode.Uri.joinPath(this.repository.rootUri, name);
+      const uri = this.gitApi.toGitUri(file, commit.untrackedHash);
+      // A path removed from the index can be stashed again as untracked.
+      const previous = byPath.get(uri.path);
+      byPath.set(
+        uri.path,
+        previous
+          ? { ...previous, uri, status: Status.MODIFIED }
+          : {
+              commit,
+              uri,
+              originalUri: uri,
+              renameUri: uri,
+              status: Status.INDEX_ADDED,
+            }
+      );
+    }
+
+    return this.sortChanges(Array.from(byPath.values()));
   }
 
   async revertCommit(commit: Commit): Promise<void> {
